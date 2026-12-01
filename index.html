@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="tl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grooming Admin</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1c1f24; --muted:#6b7280; --line:#e2e5ea; --accent:#0f766e; --danger:#b91c1c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1a1f26; --text:#eceff3; --muted:#9aa3af; --line:#2c333d; --accent:#2dd4bf; --danger:#f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); padding:16px; }
+  .wrap { max-width:640px; margin:0 auto; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin:12px 0; }
+  input, select, button { font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px; width:100%; }
+  button { background:var(--accent); color:#fff; border:0; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
+  .row { display:grid; grid-template-columns: 1fr 90px 80px; gap:8px; margin-top:8px; }
+  .row2 { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  .row2 button { width:auto; padding:10px 14px; }
+  .msg { font-size:14px; margin-top:8px; min-height:18px; }
+  .err { color:var(--danger); }
+  .off { opacity:.55; }
+  label.sw { display:flex; align-items:center; gap:6px; font-size:14px; white-space:nowrap; }
+  label.sw input { width:auto; }
+  .hide { display:none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Grooming Admin</h1>
+  <div class="muted" id="who">Hindi pa naka-login</div>
+
+  <div id="loginBox" class="card">
+    <input id="email" type="email" placeholder="Email" autocomplete="username">
+    <div style="height:8px"></div>
+    <input id="password" type="password" placeholder="Password" autocomplete="current-password">
+    <div style="height:8px"></div>
+    <button id="loginBtn">Mag-login</button>
+    <div class="msg err" id="loginMsg"></div>
+  </div>
+
+  <div id="app" class="hide">
+    <div class="card">
+      <div class="muted">Branch</div>
+      <select id="branchSel"></select>
+      <div class="row2"><button class="ghost" id="logoutBtn">Mag-logout</button></div>
+    </div>
+
+    <div id="addBox" class="card hide">
+      <strong>Magdagdag ng service</strong>
+      <div class="row">
+        <input id="newName" placeholder="Pangalan (hal. Full groom)">
+        <input id="newPrice" type="number" inputmode="decimal" min="0" placeholder="₱ Presyo">
+        <select id="newSlots"><option value="1">1 slot</option><option value="2">2 slot</option></select>
+      </div>
+      <div class="row2"><button id="addBtn">Idagdag</button></div>
+      <div class="msg" id="addMsg"></div>
+    </div>
+
+    <div class="card">
+      <strong>Mga service at presyo</strong>
+      <div id="list"></div>
+      <div class="msg" id="listMsg"></div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const SUPABASE_URL = "https://nqwjcgbheginmelaotbt.supabase.co";
+const SUPABASE_KEY = "sb_publishable_cMqcBNYFLqjlIskRNe_XJA_EiORm60L";
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let me = null;
+let branches = [];
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const isHead = () => me && me.role === 'head_groomer';
+
+function say(id, text, bad) { const el = $(id); el.textContent = text || ''; el.className = 'msg' + (bad ? ' err' : ''); }
+
+async function start() {
+  const { data: { session } } = await db.auth.getSession();
+  if (!session) return showLogin();
+  const { data, error } = await db.from('staff').select('*').eq('id', session.user.id).maybeSingle();
+  if (error || !data || !data.active) { await db.auth.signOut(); showLogin('Walang staff account ang user na ito.'); return; }
+  if (data.role === 'groomer') { await db.auth.signOut(); showLogin('Para lang ito sa head groomer at secretary.'); return; }
+  me = data;
+  $('who').textContent = data.full_name + ' · ' + (isHead() ? 'Head groomer' : 'Secretary');
+  $('loginBox').classList.add('hide');
+  $('app').classList.remove('hide');
+  $('addBox').classList.toggle('hide', !isHead());
+  await loadBranches();
+}
+
+function showLogin(msg) {
+  me = null;
+  $('who').textContent = 'Hindi pa naka-login';
+  $('loginBox').classList.remove('hide');
+  $('app').classList.add('hide');
+  say('loginMsg', msg || '', !!msg);
+}
+
+async function loadBranches() {
+  let q = db.from('branches').select('id,name,active').order('name');
+  if (!isHead()) q = q.eq('id', me.branch_id);
+  const { data, error } = await q;
+  if (error) return say('listMsg', 'Error: ' + error.message, true);
+  branches = data;
+  $('branchSel').innerHTML = branches.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
+  await loadServices();
+}
+
+async function loadServices() {
+  const branchId = $('branchSel').value;
+  if (!branchId) { $('list').innerHTML = '<p class="muted">Walang branch.</p>'; return; }
+  const { data, error } = await db.from('services').select('*').eq('branch_id', branchId).order('name');
+  if (error) return say('listMsg', 'Error: ' + error.message, true);
+  if (!data.length) { $('list').innerHTML = '<p class="muted">Wala pang service sa branch na ito.</p>'; return; }
+  $('list').innerHTML = data.map(s => `
+    <div class="card ${s.active ? '' : 'off'}" data-id="${s.id}">
+      <div class="row">
+        <input class="n" value="${esc(s.name)}" ${isHead() ? '' : 'disabled'}>
+        <input class="p" type="number" inputmode="decimal" min="0" value="${s.price}" ${isHead() ? '' : 'disabled'}>
+        <select class="sl" ${isHead() ? '' : 'disabled'}>
+          <option value="1" ${s.slots_needed === 1 ? 'selected' : ''}>1 slot</option>
+          <option value="2" ${s.slots_needed === 2 ? 'selected' : ''}>2 slot</option>
+        </select>
+      </div>
+      <div class="row2">
+        <label class="sw"><input type="checkbox" class="a" ${s.active ? 'checked' : ''}> Aktibo</label>
+        ${isHead() ? '<button class="save">I-save</button>' : ''}
+      </div>
+    </div>`).join('');
+  say('listMsg', '');
+}
+
+$('loginBtn').onclick = async () => {
+  say('loginMsg', 'Sandali...');
+  const { error } = await db.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+  if (error) {
+    const bad = /invalid login/i.test(error.message);
+    return say('loginMsg', bad ? 'Mali ang email o password.' : 'Hindi maka-connect: ' + error.message, true);
+  }
+  say('loginMsg', '');
+  start();
+};
+$('logoutBtn').onclick = async () => { await db.auth.signOut(); showLogin(); };
+$('branchSel').onchange = loadServices;
+
+$('addBtn').onclick = async () => {
+  const name = $('newName').value.trim();
+  const price = parseFloat($('newPrice').value);
+  if (!name || isNaN(price) || price < 0) return say('addMsg', 'Ilagay ang pangalan at tamang presyo.', true);
+  const { error } = await db.from('services').insert({
+    branch_id: $('branchSel').value, name, price, slots_needed: parseInt($('newSlots').value, 10)
+  });
+  if (error) return say('addMsg', 'Error: ' + error.message, true);
+  $('newName').value = ''; $('newPrice').value = '';
+  say('addMsg', 'Naidagdag.');
+  loadServices();
+};
+
+$('list').addEventListener('click', async e => {
+  if (!e.target.classList.contains('save')) return;
+  const card = e.target.closest('[data-id]');
+  const price = parseFloat(card.querySelector('.p').value);
+  const name = card.querySelector('.n').value.trim();
+  if (!name || isNaN(price) || price < 0) return say('listMsg', 'Ilagay ang pangalan at tamang presyo.', true);
+  const { error } = await db.from('services').update({
+    name, price,
+    slots_needed: parseInt(card.querySelector('.sl').value, 10),
+    active: card.querySelector('.a').checked
+  }).eq('id', card.dataset.id);
+  say('listMsg', error ? 'Error: ' + error.message : 'Na-save.', !!error);
+  if (!error) loadServices();
+});
+
+$('list').addEventListener('change', async e => {
+  if (!e.target.classList.contains('a') || isHead()) return;
+  const card = e.target.closest('[data-id]');
+  const { error } = await db.rpc('set_service_active', { p_service: card.dataset.id, p_active: e.target.checked });
+  say('listMsg', error ? 'Error: ' + error.message : 'Na-update.', !!error);
+  if (!error) loadServices();
+});
+
+start();
+</script>
+</body>
+  </html>
