@@ -21,6 +21,8 @@
   .row { display:grid; grid-template-columns: 1fr 90px 80px; gap:8px; margin-top:8px; }
   .row2 { display:flex; gap:8px; margin-top:8px; align-items:center; }
   .row2 button { width:auto; padding:10px 14px; }
+  .stack input, .stack select { margin-top:8px; }
+  .person { padding:8px 0; border-top:1px solid var(--line); font-size:14px; }
   .msg { font-size:14px; margin-top:8px; min-height:18px; }
   .err { color:var(--danger); }
   .off { opacity:.55; }
@@ -66,6 +68,23 @@
       <div id="list"></div>
       <div class="msg" id="listMsg"></div>
     </div>
+
+    <div id="staffBox" class="card hide">
+      <strong>Mga staff ng branch</strong>
+      <div id="staffList" style="margin-top:8px"></div>
+      <div class="stack" style="margin-top:12px">
+        <div class="muted">Magdagdag ng staff</div>
+        <input id="sName" placeholder="Buong pangalan">
+        <input id="sEmail" type="email" placeholder="Email" autocomplete="off">
+        <input id="sPass" type="text" placeholder="Password (8 o higit pang karakter)" autocomplete="off">
+        <select id="sRole">
+          <option value="groomer">Groomer</option>
+          <option value="secretary">Secretary</option>
+        </select>
+      </div>
+      <div class="row2"><button id="staffBtn">Gumawa ng account</button></div>
+      <div class="msg" id="staffMsg"></div>
+    </div>
   </div>
 </div>
 
@@ -80,6 +99,7 @@ let branches = [];
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const isHead = () => me && me.role === 'head_groomer';
+const ROLE = { groomer: 'Groomer', secretary: 'Secretary', head_groomer: 'Head groomer' };
 
 function say(id, text, bad) { const el = $(id); el.textContent = text || ''; el.className = 'msg' + (bad ? ' err' : ''); }
 
@@ -90,10 +110,11 @@ async function start() {
   if (error || !data || !data.active) { await db.auth.signOut(); showLogin('Walang staff account ang user na ito.'); return; }
   if (data.role === 'groomer') { await db.auth.signOut(); showLogin('Para lang ito sa head groomer at secretary.'); return; }
   me = data;
-  $('who').textContent = data.full_name + ' · ' + (isHead() ? 'Head groomer' : 'Secretary');
+  $('who').textContent = data.full_name + ' · ' + ROLE[data.role];
   $('loginBox').classList.add('hide');
   $('app').classList.remove('hide');
   $('addBox').classList.toggle('hide', !isHead());
+  $('staffBox').classList.toggle('hide', !isHead());
   await loadBranches();
 }
 
@@ -113,6 +134,7 @@ async function loadBranches() {
   branches = data;
   $('branchSel').innerHTML = branches.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
   await loadServices();
+  await loadStaff();
 }
 
 async function loadServices() {
@@ -139,6 +161,17 @@ async function loadServices() {
   say('listMsg', '');
 }
 
+async function loadStaff() {
+  if (!isHead()) return;
+  const branchId = $('branchSel').value;
+  if (!branchId) { $('staffList').innerHTML = ''; return; }
+  const { data, error } = await db.from('staff').select('full_name,role,active').eq('branch_id', branchId).order('role');
+  if (error) { $('staffList').innerHTML = '<p class="muted">Error: ' + esc(error.message) + '</p>'; return; }
+  $('staffList').innerHTML = data.length
+    ? data.map(p => `<div class="person">${esc(p.full_name)} · ${ROLE[p.role] || p.role}${p.active ? '' : ' (hindi aktibo)'}</div>`).join('')
+    : '<p class="muted">Wala pang staff sa branch na ito.</p>';
+}
+
 $('loginBtn').onclick = async () => {
   say('loginMsg', 'Sandali...');
   const { error } = await db.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
@@ -150,7 +183,7 @@ $('loginBtn').onclick = async () => {
   start();
 };
 $('logoutBtn').onclick = async () => { await db.auth.signOut(); showLogin(); };
-$('branchSel').onchange = loadServices;
+$('branchSel').onchange = () => { loadServices(); loadStaff(); };
 
 $('addBtn').onclick = async () => {
   const name = $('newName').value.trim();
@@ -163,6 +196,29 @@ $('addBtn').onclick = async () => {
   $('newName').value = ''; $('newPrice').value = '';
   say('addMsg', 'Naidagdag.');
   loadServices();
+};
+
+$('staffBtn').onclick = async () => {
+  const full_name = $('sName').value.trim();
+  const email = $('sEmail').value.trim();
+  const password = $('sPass').value;
+  const role = $('sRole').value;
+  const branch_id = $('branchSel').value;
+  if (!full_name || !email || !branch_id) return say('staffMsg', 'Ilagay ang pangalan at email.', true);
+  if (password.length < 8) return say('staffMsg', 'Dapat 8 o higit pang karakter ang password.', true);
+  say('staffMsg', 'Sandali...');
+  const { data, error } = await db.functions.invoke('create-staff', {
+    body: { full_name, email, password, role, branch_id }
+  });
+  if (error) {
+    let msg = error.message;
+    try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch (e) {}
+    return say('staffMsg', 'Error: ' + msg, true);
+  }
+  if (data && data.error) return say('staffMsg', 'Error: ' + data.error, true);
+  $('sName').value = ''; $('sEmail').value = ''; $('sPass').value = '';
+  say('staffMsg', 'Nagawa ang account. Ibigay sa staff ang email at password.');
+  loadStaff();
 };
 
 $('list').addEventListener('click', async e => {
@@ -191,4 +247,4 @@ $('list').addEventListener('change', async e => {
 start();
 </script>
 </body>
-  </html>
+</html>
