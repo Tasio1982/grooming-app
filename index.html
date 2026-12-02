@@ -22,7 +22,10 @@
   .row2 { display:flex; gap:8px; margin-top:8px; align-items:center; }
   .row2 button { width:auto; padding:10px 14px; }
   .stack input, .stack select { margin-top:8px; }
-  .person { padding:8px 0; border-top:1px solid var(--line); font-size:14px; }
+  .person { padding:10px 0; border-top:1px solid var(--line); font-size:14px; }
+  .pbtns { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .pbtns button { width:auto; padding:7px 10px; font-size:13px; font-weight:500; }
+  .pbtns button.danger { color:var(--danger); border-color:var(--danger); }
   .msg { font-size:14px; margin-top:8px; min-height:18px; }
   .err { color:var(--danger); }
   .off { opacity:.55; }
@@ -165,12 +168,62 @@ async function loadStaff() {
   if (!isHead()) return;
   const branchId = $('branchSel').value;
   if (!branchId) { $('staffList').innerHTML = ''; return; }
-  const { data, error } = await db.from('staff').select('full_name,role,active').eq('branch_id', branchId).order('role');
+  const { data, error } = await db.from('staff').select('id,full_name,role,active').eq('branch_id', branchId).order('role');
   if (error) { $('staffList').innerHTML = '<p class="muted">Error: ' + esc(error.message) + '</p>'; return; }
   $('staffList').innerHTML = data.length
-    ? data.map(p => `<div class="person">${esc(p.full_name)} · ${ROLE[p.role] || p.role}${p.active ? '' : ' (hindi aktibo)'}</div>`).join('')
+    ? data.map(p => `
+      <div class="person" data-id="${p.id}" data-name="${esc(p.full_name)}" data-active="${p.active}">
+        <div class="${p.active ? '' : 'off'}">${esc(p.full_name)} · ${ROLE[p.role] || p.role}${p.active ? '' : ' (hindi aktibo)'}</div>
+        <div class="pbtns">
+          <button class="ghost act ${p.active ? 'danger' : ''}">${p.active ? 'I-deactivate' : 'I-activate'}</button>
+          <button class="ghost ren">I-edit ang pangalan</button>
+          <button class="ghost pw">I-reset ang password</button>
+        </div>
+      </div>`).join('')
     : '<p class="muted">Wala pang staff sa branch na ito.</p>';
 }
+
+async function manageStaff(body, okMsg) {
+  say('staffMsg', 'Sandali...');
+  const { data, error } = await db.functions.invoke('manage-staff', { body });
+  if (error) {
+    let msg = error.message;
+    try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch (e) {}
+    return say('staffMsg', 'Error: ' + msg, true);
+  }
+  if (data && data.error) return say('staffMsg', 'Error: ' + data.error, true);
+  say('staffMsg', okMsg);
+  loadStaff();
+}
+
+$('staffList').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const row = b.closest('[data-id]');
+  if (!row) return;
+  const id = row.dataset.id;
+  const name = row.dataset.name;
+  const isActive = row.dataset.active === 'true';
+
+  if (b.classList.contains('act')) {
+    if (isActive) {
+      if (!confirm('I-deactivate si ' + name + '? Hindi na siya makaka-login, pero mananatili ang history niya.')) return;
+      manageStaff({ action: 'set_active', staff_id: id, active: false }, 'Na-deactivate na si ' + name + '.');
+    } else {
+      manageStaff({ action: 'set_active', staff_id: id, active: true }, 'Na-activate na ulit si ' + name + '.');
+    }
+  } else if (b.classList.contains('ren')) {
+    const newName = prompt('Bagong pangalan:', name);
+    if (newName === null) return;
+    if (newName.trim().length < 2) return say('staffMsg', 'Masyadong maikli ang pangalan.', true);
+    manageStaff({ action: 'rename', staff_id: id, full_name: newName.trim() }, 'Napalitan na ang pangalan.');
+  } else if (b.classList.contains('pw')) {
+    const pw = prompt('Bagong password para kay ' + name + ' (8 o higit pang karakter):');
+    if (pw === null) return;
+    if (pw.length < 8) return say('staffMsg', 'Dapat 8 o higit pang karakter ang password.', true);
+    manageStaff({ action: 'reset_password', staff_id: id, password: pw }, 'Napalitan na ang password ni ' + name + '. Ibigay sa kanya ang bago.');
+  }
+});
 
 $('loginBtn').onclick = async () => {
   say('loginMsg', 'Sandali...');
